@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Mic → Whisper (minimal demo)</title>
+  <style>
+    body { font: 14px/1.4 system-ui, sans-serif; margin: 24px; max-width: 720px; }
+    button { font: inherit; padding: 8px 16px; cursor: pointer; }
+    #status { margin-left: 12px; color: #666; }
+    pre { background: #111; color: #0f0; padding: 12px; min-height: 200px;
+          white-space: pre-wrap; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <h1>Mic → Whisper (minimal)</h1>
+  <p>Click <strong>Start</strong>, allow the microphone, and speak.
+     Transcripts will appear below and in <code>console.log</code>.</p>
+
+  <button id="btn">Start</button>
+  <span id="status">idle</span>
+
+  <h3>Transcript</h3>
+  <pre id="log"></pre>
+
+  <script>
+    const WS_URL = "ws://localhost:8000/ws/transcribe/";
+    const SAMPLE_RATE = 16000;
+    const CHUNK_MS = 1000;                       // send a chunk every ~1 s
+    const CHUNK_SAMPLES = SAMPLE_RATE * CHUNK_MS / 1000;
+
+    const $btn = document.getElementById("btn");
+    const $status = document.getElementById("status");
+    const $log = document.getElementById("log");
+    const setStatus = (s) => ($status.textContent = s);
+    const append = (line) => {
+      $log.textContent += line + "\n";
+      console.log(line);
+    };
+
+    let ws, audioCtx, source, processor, mediaStream;
+    let pending = [], pendingLen = 0;
+    let running = false;
+
+    $btn.addEventListener("click", () => (running ? stop() : start()));
+
+    async function start() {
+      const sessionId = crypto.randomUUID();
+      ws = new WebSocket(WS_URL + sessionId);
+      ws.binaryType = "arraybuffer";
+
+      ws.onopen = async () => {
+        setStatus("connected, capturing...");
+        ws.send(JSON.stringify({ action: "start", sample_rate: SAMPLE_RATE }));
+        await startCapture();
+      };
+
+      ws.onmessage = (ev) => {
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch { return; }
+
+        // Minimal server format: { text: "..." }
+        if (typeof msg.text === "string") {
+          append("[transcript] " + msg.text);
+          return;
+        }
+        // Compatible with OpenMeet transcription-service format: { segments: [...] }
+        if (Array.isArray(msg.segments)) {
+          for (const s of msg.segments) {
+            if (s.text) append("[transcript] " + s.text);
+          }
+        }
+      };
+
+      ws.onerror = (e) => { console.error(e); setStatus("error"); };
+      ws.onclose = () => setStatus("closed");
+
+      $btn.textContent = "Stop";
+      running = true;
+    }
+
+    async function startCapture() {
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+      });
+
+      audioCtx = new AudioContext({ sampleRate: SAMPLE_RATE });
+      source = audioCtx.createMediaStreamSource(mediaStream);
+      processor = audioCtx.createScriptProcessor(4096, 1, 1);
+
+      processor.onaudioprocess = (e) => {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        const input = e.inputBuffer.getChannelData(0);
+        pending.push(new Float32Array(input));
+        pendingLen += input.length;
+
+        if (pendingLen >= CHUNK_SAMPLES) {
+          const merged = mergeFloat32(pending, pendingLen);
+          pending = []; pendingLen = 0;
+          ws.send(floatTo16BitPCM(merged));
+        }
+      };
+
+      source.connect(processor);
+      processor.connect(audioCtx.destination);
+    }
+
+    function stop() {
+      running = false;
+      $btn.textContent = "Start";
+      setStatus("stopping...");
+      try { ws && ws.send(JSON.stringify({ action: "stop" })); } catch {}
+      try { processor && processor.disconnect(); } catch {}
+      try { source && source.disconnect(); } catch {}
+      try { audioCtx && audioCtx.close(); } catch {}
+      try { mediaStream && mediaStream.getTracks().forEach((t) => t.stop()); } catch {}
+      try { ws && ws.close(); } catch {}
+      setStatus("idle");
+    }
+
+    function mergeFloat32(chunks, total) {
+      const out = new Float32Array(total);
+      let off = 0;
+      for (const c of chunks) { out.set(c, off); off += c.length; }
+      return out;
+    }
+
+    function floatTo16BitPCM(input) {
+      const buf = new ArrayBuffer(input.length * 2);
+      const view = new DataView(buf);
+      for (let i = 0; i < input.length; i++) {
+        const s = Math.max(-1, Math.min(1, input[i]));
+        view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      }
+      return buf;
+    }
+  </script>
+</body>
+</html>

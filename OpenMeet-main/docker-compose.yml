@@ -1,0 +1,68 @@
+version: "3.8"
+
+services:
+  signaling:
+    build: ./server
+    container_name: openmeet-signaling
+    ports:
+      - "3001:3001"
+    environment:
+      - PORT=3001
+      - CORS_ORIGIN=*
+    restart: unless-stopped
+
+  transcription:
+    build:
+      context: ./transcription-service
+      target: cpu
+    container_name: openmeet-transcription
+    ports:
+      - "8010:8000"
+    environment:
+      - WHISPER_MODEL=base
+      - DEVICE=cpu
+      - COMPUTE_TYPE=int8
+      - CPU_THREADS=4
+      - LANGUAGE=auto
+      - STREAM_CHUNK_S=1.5
+      - STREAM_OVERLAP_S=0.3
+      - VAD_FILTER=true
+      - ENABLE_DIARIZATION=true
+    volumes:
+      # Persist Whisper weights between restarts (≈145 MB for "base")
+      - whisper_models:/app/models
+    restart: unless-stopped
+
+  translation:
+    build:
+      context: ./translation-service
+    container_name: openmeet-translation
+    ports:
+      - "8020:8000"
+    volumes:
+      # Argos packages (~50–200 MB per pair) are downloaded on first start.
+      # Persist them so subsequent boots are instant.
+      - translation_packages:/root/.local/share/argos-translate
+    restart: unless-stopped
+
+  client:
+    build:
+      context: ./client
+      args:
+        # Reachable from the BROWSER, not from inside the client container,
+        # so we use host-mapped ports (3001, 8010, 8020) on `localhost`.
+        VITE_SIGNALING_URL: "http://localhost:3001"
+        VITE_TRANSCRIPTION_WS_URL: "ws://localhost:8010"
+        VITE_TRANSLATION_HTTP_URL: "http://localhost:8020"
+    container_name: openmeet-client
+    ports:
+      - "80:80"
+    depends_on:
+      - signaling
+      - transcription
+      - translation
+    restart: unless-stopped
+
+volumes:
+  whisper_models:
+  translation_packages:

@@ -1,0 +1,29 @@
+# ── Core ──────────────────────────────────────────────────────────────────────
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+python-multipart==0.0.12      # multipart/form-data file uploads
+websockets==14.1
+
+# ── Pydantic ──────────────────────────────────────────────────────────────────
+pydantic==2.10.2
+pydantic-settings==2.6.1
+
+# ── Whisper (CTranslate2 backend — fast CPU + GPU) ────────────────────────────
+faster-whisper==1.0.3
+
+# ── Audio processing ──────────────────────────────────────────────────────────
+numpy==1.26.4
+soundfile==0.12.1             # WAV read/write
+av==13.1.0                    # PyAV: WebM / OGG / MP3 decoding
+scipy==1.14.1                 # resample_poly for high-quality resampling
+
+# ── Diarization & ML ──────────────────────────────────────────────────────────
+scikit-learn==1.5.2           # KMeans for batch speaker clustering
+librosa==0.10.2               # MFCC feature extraction
+
+# ── Utilities ─────────────────────────────────────────────────────────────────
+httpx==0.27.2                 # async HTTP client (for health checks / tests)
+
+# ── GPU support (optional — uncomment for CUDA deployments) ───────────────────
+# torch==2.3.1                # required by librosa GPU path
+# torchaudio==2.3.1
